@@ -174,10 +174,10 @@
     article.id = 'program-' + program.id;
     const picture = make('div', 'program-image');
     const image = make('img');
-    image.src = 'assets/' + program.image + '.webp';
-    image.alt = program.name + ' 활동을 표현한 AI 콘셉트 이미지';
-    image.width = 1536;
-    image.height = 1024;
+    image.src = 'assets/' + program.image;
+    image.alt = '';
+    image.width = 640;
+    image.height = 240;
     image.loading = 'lazy';
     picture.append(image, make('span', '', program.en));
 
