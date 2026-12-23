@@ -1,0 +1,11 @@
+.finder-controls, .program-context, .program-grid, .image-note, .menu-toggle, .flight {
+  display: none;
+}
+.programs noscript { display: block; padding: 24px; background: var(--tint); }
+.programs noscript a { text-decoration: underline; }
+@media (max-width: 980px) {
+  .site-header { position: relative; }
+  .header-inner { height: auto; flex-wrap: wrap; padding-block: 10px; }
+  #nav { position: static; display: flex; flex-wrap: wrap; gap: 12px; padding: 0; box-shadow: none; }
+  #nav a { font-size: 14px; }
+}

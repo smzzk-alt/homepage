@@ -33,7 +33,7 @@
     animation: hana-filter-arrive var(--hana-motion-fast) var(--hana-motion-ease) both;
   }
 
-  :is(.button, .nav-cta, .mobile-call, .quick-links a, .filters button) {
+  :is(.button, .nav-cta, .mobile-call, .shortcuts a, .filters button) {
     transition: color var(--hana-motion-fast), background-color var(--hana-motion-fast),
       border-color var(--hana-motion-fast), box-shadow var(--hana-motion-fast);
   }
@@ -98,7 +98,7 @@
   box-shadow: 0 8px 24px rgb(34 62 49 / 9%);
 }
 
-:is(.button, .nav-cta, .mobile-call, .quick-links a, .filters button):active {
+:is(.button, .nav-cta, .mobile-call, .shortcuts a, .filters button):active {
   box-shadow: inset 0 0 0 2px currentColor;
 }
 

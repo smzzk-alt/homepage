@@ -10,6 +10,12 @@ python3 -m http.server 8000 --directory docs
 
 브라우저에서 `http://localhost:8000/`을 열어 수업 필터, 상담 안내, 모바일 레이아웃을 확인합니다. 기능 테스트는 Playwright가 준비된 환경에서 `node tests/site-features.cjs`로 실행합니다.
 
+## 홈페이지 리소스
+
+첫 화면의 종이비행기는 Three.js r188의 3차원 벡터와 회전으로 그립니다. 배포용 모듈은 저장소에 포함되어 있습니다. 다시 만들 때는 Node.js 22 이상에서 `npm install --no-save --no-package-lock esbuild@0.27.3` 실행 후 `node scripts/install-three.mjs`를 실행합니다. 설치 스크립트가 공식 GitHub의 고정된 커밋에서 브라우저용 모듈과 MIT 라이선스를 내려받아 Git 객체와 대조합니다.
+
+Hana Site Sans는 Pretendard v1.3.9에서 이 홈페이지의 문자를 추려 이름을 바꾼 서체입니다. 사용권은 `docs/assets/OFL.txt`에 있습니다. 서체에 없는 글자는 기기의 한국어 서체로 표시됩니다.
+
 ## 콘텐츠·배포 체크리스트
 
 - `docs/content.js`에서 공개 승인된 프로그램과 모집 공지만 관리합니다. 모집 기간은 날짜(YYYY-MM-DD) 기준으로 대한민국 시간대에서 시작일과 마감일을 모두 포함합니다. 내부 시간표와 개인정보는 저장소에 올리지 않습니다.

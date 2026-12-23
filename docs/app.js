@@ -176,13 +176,13 @@
     const image = make('img');
     image.src = 'assets/' + program.image;
     image.alt = '';
-    image.width = 640;
-    image.height = 240;
+    image.width = 560;
+    image.height = 280;
     image.loading = 'lazy';
-    picture.append(image, make('span', '', program.en));
+    picture.append(image);
 
     const body = make('div', 'program-body');
-    const gradeLabels = program.grades.map(id => grades[id]).join(' · ');
+    const gradeLabels = program.audience || program.grades.map(id => grades[id]).join(' · ');
     body.append(make('p', 'small muted', gradeLabels), make('h3', '', program.name), make('p', '', program.desc));
 
     const detail = make('details', 'program-detail');
@@ -196,7 +196,7 @@
     }
     detail.append(info);
 
-    const consult = make('a', 'text-link', '이 수업 상담하기 ↗');
+    const consult = make('a', 'text-link', '이 수업 상담하기 →');
     const view = {
       ...state, consult: program.id,
       consultGrade: program.grades.includes(state.grade) ? state.grade : 'all',
@@ -220,7 +220,7 @@
 
   function nextForShortcut(id) {
     const program = programs.get(id);
-    return { ...state, course: id, grade: program?.grades.includes(state.grade) ? state.grade : 'all' };
+    return { course: id, grade: program?.grades.includes(state.grade) ? state.grade : 'all' };
   }
 
   function showPrograms() {
@@ -241,7 +241,7 @@
       const reset = make('button', 'filter-reset', '전체 수업 보기');
       reset.type = 'button';
       reset.addEventListener('click', () => {
-        setState({ ...state, grade: 'all', course: 'all' }, 'programs');
+        setState({ grade: 'all', course: 'all' }, 'programs');
         (gradeButtons.find(item => normalizeGrade(item.dataset.filter) === 'all') || programStatus)?.focus();
       });
       empty.append(reset);
@@ -294,16 +294,17 @@
   }
 
   function restoreState() {
+    const previous = state;
     state = readState();
-    showPrograms();
+    if (state.course !== previous.course || state.grade !== previous.grade) showPrograms();
     showConsultation();
   }
 
   gradeButtons.forEach(button => button.addEventListener('click', () => {
-    setState({ ...state, grade: normalizeGrade(button.dataset.filter) }, 'programs');
+    setState({ course: state.course, grade: normalizeGrade(button.dataset.filter) }, 'programs');
   }));
   courseButtons.forEach(button => button.addEventListener('click', () => {
-    setState({ ...state, course: normalizeCourse(button.dataset.courseFilter) }, 'programs');
+    setState({ grade: state.grade, course: normalizeCourse(button.dataset.courseFilter) }, 'programs');
   }));
   shortcuts.forEach(anchor => anchor.addEventListener('click', event => {
     if (!programs.has(anchor.dataset.program) || !onlyPlainClick(event)) return;
@@ -314,6 +315,15 @@
   window.addEventListener('popstate', restoreState);
   restoreState();
   showRecruitment();
+
+  const mobileBar = document.querySelector('.mobile-contact');
+  const intro = document.querySelector('.hero-actions');
+  if (mobileBar && intro && 'IntersectionObserver' in window) {
+    const visibility = new IntersectionObserver(([entry]) => {
+      mobileBar.hidden = entry.isIntersecting;
+    });
+    visibility.observe(intro);
+  }
 
   const posts = byId('posts');
   if (posts) {
@@ -339,6 +349,13 @@
     };
     toggle.addEventListener('click', () => menu(toggle.getAttribute('aria-expanded') !== 'true'));
     nav.querySelectorAll('a').forEach(anchor => anchor.addEventListener('click', () => menu(false)));
+    document.addEventListener('click', event => {
+      if (!nav.contains(event.target) && !toggle.contains(event.target)) menu(false);
+    });
+    document.addEventListener('focusin', event => {
+      if (!nav.contains(event.target) && !toggle.contains(event.target)) menu(false);
+    });
+    window.matchMedia('(max-width: 980px)').addEventListener('change', () => menu(false));
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') {
         menu(false);
