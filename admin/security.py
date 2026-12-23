@@ -4,6 +4,7 @@ import secrets
 import time
 
 from fastapi import HTTPException
+from .schema import execute_sql
 
 SESSION_SECONDS = 8 * 60 * 60
 IDLE_SECONDS = 45 * 60
@@ -11,7 +12,7 @@ WINDOW = 15 * 60
 
 
 def init_schema(db):
-    db.executescript("""
+    execute_sql(db, """
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE,
             name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','teacher')),

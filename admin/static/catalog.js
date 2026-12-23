@@ -103,12 +103,12 @@ const catalog = {
   progress: [
     "학습 기록",
     "progress.save",
-    "enrollment_id unit_id date achievement homework next_plan",
+    "date enrollment_id unit_id achievement homework next_plan",
   ],
   invoices: [
     "월별 청구",
     "invoice.save",
-    "enrollment_id month amount",
+    "month enrollment_id amount",
     "enrollment_id month amount paid balance status",
   ],
   payments: ["수납", "payment.add", "invoice_id amount date"],

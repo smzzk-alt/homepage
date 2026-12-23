@@ -2,14 +2,15 @@
 import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from pathlib import Path
 import re
 import sqlite3
 
 if __package__:
     from . import scheduling as _sched
+    from . import schema
 else:
     import scheduling as _sched
+    import schema
 
 __all__ = ["init_schema", "snapshot", "mutate"]
 
@@ -40,12 +41,7 @@ _INVOICE = """
 
 
 def init_schema(db):
-    existing = {row[1] for row in db.execute("PRAGMA table_info(enrollments)")}
-    if existing and "end_date" not in existing:
-        db.execute("ALTER TABLE enrollments ADD COLUMN end_date TEXT")
-    if existing and "start_date" not in existing:
-        db.execute("ALTER TABLE enrollments ADD COLUMN start_date TEXT NOT NULL DEFAULT '0001-01-01'")
-    db.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
+    schema.install(db)
 
 
 def _rows(db, sql):
@@ -250,5 +246,9 @@ def mutate(db, action, data, user):
                 d["session_id"] = _integer(data.get("session_id"))
             return _sched.makeup(db,action,d,user)
     except sqlite3.IntegrityError as error:
+        if str(error) == "overlapping_enrollment":
+            raise ValueError("같은 학생의 같은 반 수강 기간이 겹칩니다. 이전 수강의 마지막 날과 새 첫 수강일을 확인해 주세요.") from error
+        if str(error) == "duplicate_class_month":
+            raise ValueError("같은 학생·수업의 해당 월 청구가 이미 있습니다. 기존 청구 내역을 확인해 주세요.") from error
         raise ValueError("연결할 항목이 없거나 같은 내역이 이미 등록되어 있습니다.") from error
     raise ValueError("지원하지 않는 업무입니다.")

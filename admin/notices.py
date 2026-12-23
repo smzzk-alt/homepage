@@ -3,13 +3,14 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .scheduling import day, hour
+from .schema import execute_sql
 
 KINDS = ("thinking", "math", "reading", "consultation", "holiday")
 SELECTED = "kind,date,start,end"
 
 
 def init_schema(db):
-    db.executescript("""
+    execute_sql(db, """
         CREATE TABLE IF NOT EXISTS public_notices (
             id INTEGER PRIMARY KEY, kind TEXT NOT NULL, date TEXT NOT NULL,
             start TEXT NOT NULL, end TEXT NOT NULL,

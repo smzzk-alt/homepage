@@ -3,11 +3,13 @@ import concurrent.futures
 from datetime import date, timedelta
 from pathlib import Path
 import secrets
+import sqlite3
 import tempfile
+import threading
 import unittest
 
 from fastapi.testclient import TestClient
-from admin.server import create_app, create_user, init_db
+from admin.server import create_app, create_user, database, init_db
 
 
 class OfficeTests(unittest.TestCase):
@@ -253,3 +255,175 @@ class OfficeTests(unittest.TestCase):
         after = self.state(self.client("qa_admin"))
         self.assertTrue(any(x["absence_id"]==winner and x["status"]=="cancelled" for x in after["makeups"]))
         self.assertGreaterEqual(sum(x["absence_id"]==winner for x in after["history"]),2)
+
+    def test_march_pause_may_preserves_history_and_capacity(self):
+        self.roster()
+        student = self.make("student.save", name="가상 복귀", grade="초4")
+        course = self.make("class.save", name="가상 복귀반", subject="수학", level="초등")
+        periods = dict(student_id=student, class_id=course)
+        sessions = [self.make("session.save", class_id=course, teacher_id=self.teacher_id,
+                              room_id=self.room, date=f"2026-{m:02d}-12", start="09:00", end="09:50",
+                              capacity=1, kind="regular") for m in (3,4,5)]
+        march = self.make("enrollment.save", **periods, start_date="2026-03-01",
+                          end_date="2026-03-31", monthly_fee=91000)
+        invoice = self.make("invoice.save", enrollment_id=march, month="2026-03")
+        self.make("payment.add",invoice_id=invoice,date="2026-03-01",amount=91000)
+        self.make("attendance.save",enrollment_id=march,session_id=sessions[0],status="present")
+        book = self.make("book.save",title="가상 교재")
+        unit = self.make("unit.save",book_id=book,title="가상 단원")
+        self.make("progress.save",enrollment_id=march,unit_id=unit,date="2026-03-12",achievement="가상 기록")
+        before = self.state()
+        may = self.make("enrollment.save", **periods, start_date="2026-05-01", monthly_fee=92000)
+        self.assertNotEqual(march, may)
+        with database(self.path) as db:
+            seats = [tuple(r) for r in db.execute("SELECT session_id,enrollment_id FROM occupied ORDER BY session_id")]
+        self.assertEqual(seats, [(sessions[0],march),(sessions[2],may)])
+        for eid in (march,may):
+            for action, fields in [
+                ("invoice.save",dict(month="2026-04")),
+                ("attendance.save",dict(session_id=sessions[1],status="present")),
+                ("absence.report",dict(session_id=sessions[1],channel="문자")),
+                ("progress.save",dict(date="2026-04-12",unit_id=unit)),
+            ]:
+                self.assertEqual(self.action(action,dict(enrollment_id=eid,**fields)).status_code,400)
+        self.assertEqual(self.action("invoice.save",dict(enrollment_id=march,month="2026-05")).status_code,400)
+        self.assertEqual(self.action("attendance.save",dict(enrollment_id=may,session_id=sessions[0],status="late")).status_code,400)
+        # During the pause the single April seat can actually be assigned to another pupil.
+        guest = self.make("student.save",name="가상 4월",grade="초4")
+        self.make("enrollment.save",student_id=guest,class_id=course,start_date="2026-04-01",end_date="2026-04-30")
+        self.make("invoice.save",enrollment_id=may,month="2026-05")
+        self.make("attendance.save",enrollment_id=may,session_id=sessions[2],status="late")
+        after = self.state(self.client("qa_admin"))
+        for table in ("enrollments","invoices","payments","attendance","progress"):
+            self.assertEqual(after[table][:len(before[table])],before[table])
+        self.assertEqual([(i["month"],i["balance"],i["enrollment_id"]) for i in after["invoices"]],
+                         [("2026-03",0,march),("2026-05",92000,may)])
+        self.assertEqual([(a["enrollment_id"],a["status"]) for a in after["attendance"]],
+                         [(march,"present"),(may,"late")])
+
+    def test_inclusive_overlap_and_monthly_invoice_edits(self):
+        self.roster()
+        student = self.make("student.save", name="가상 기간", grade="초4")
+        key = dict(student_id=student,class_id=self.course)
+        first = self.make("enrollment.save",**key,start_date="2026-03-01",end_date="2026-03-15")
+        for start,end in [("2026-02-28",None),("2026-03-15","2026-03-16"),
+                          ("2026-03-05","2026-03-10"),("2026-02-20","2026-03-01")]:
+            blocked = self.action("enrollment.save",dict(**key,start_date=start,end_date=end))
+            self.assertIn("겹칩니다",blocked.json()["detail"])
+        second = self.make("enrollment.save",**key,start_date="2026-03-16")
+        for change in [dict(id=first,end_date=None),dict(id=first,end_date="2026-03-16"),
+                       dict(id=second,start_date="2026-03-15"),dict(**key,start_date="2027-01-01")]:
+            self.assertEqual(self.action("enrollment.save",change).status_code,400)
+        one = self.make("invoice.save",enrollment_id=first,month="2026-03",amount=50000)
+        two = self.make("invoice.save",enrollment_id=second,month="2026-04",amount=60000)
+        for change in [dict(enrollment_id=second,month="2026-03"),dict(id=two,month="2026-03")]:
+            self.assertIn("이미 있습니다",self.action("invoice.save",change).json()["detail"])
+        self.make("invoice.save",id=one,amount=55000)
+        alternate = self.make("class.save",name="가상 타 과목",subject="독서",level="초등")
+        other = self.make("enrollment.save",student_id=student,class_id=alternate,start_date="2026-03-16")
+        self.make("invoice.save",enrollment_id=other,month="2026-03",amount=30000)
+        self.assertEqual([(b["month"],b["amount"]) for b in self.state()["invoices"]],
+                         [("2026-03",55000),("2026-04",60000),("2026-03",30000)])
+
+    def race(self, operations):
+        clients = [self.client("qa_admin") for _ in operations]
+        gate = threading.Barrier(len(clients))
+        def submit(client, action, data):
+            gate.wait(timeout=10)
+            return self.action(action,data,client)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(clients)) as pool:
+            futures = [pool.submit(submit,c,*op) for c,op in zip(clients,operations)]
+            results = [f.result(timeout=20) for f in futures]
+        self.assertEqual(sorted(r.status_code for r in results),[200,400],[r.text for r in results])
+
+    def test_simultaneous_period_and_split_month_billing(self):
+        self.roster()
+        student = self.make("student.save",name="가상 동시",grade="초4")
+        values = dict(student_id=student,class_id=self.course,start_date="2026-03-01",end_date="2026-03-15")
+        self.race([("enrollment.save",values)]*2)
+        first, = self.state()["enrollments"]
+        second = self.make("enrollment.save",student_id=student,class_id=self.course,start_date="2026-03-16")
+        self.race([("invoice.save",dict(enrollment_id=e,month="2026-03",amount=90000))
+                   for e in (first["id"],second)])
+        self.assertEqual(len(self.state()["invoices"]),1)
+
+    def test_reentry_competes_with_makeup_for_last_regular_seat(self):
+        self.roster()
+        eid = self.enroll("가상 보강")
+        aid = self.absence(eid, "문자")
+        returning = self.make("student.save",name="가상 재등록",grade="초4")
+        other = self.make("class.save",name="가상 복귀반",subject="수학",level="초등")
+        previous = (date.fromisoformat(self.today)-timedelta(days=1)).isoformat()
+        self.make("enrollment.save",student_id=returning,class_id=other,start_date=previous,end_date=previous)
+        slot = self.make("session.save",class_id=other,teacher_id=self.teacher_id,room_id=self.room,
+                         date=self.tomorrow,start="15:00",end="15:50",kind="regular",capacity=1)
+        self.assertEqual(self.success("makeup.recommend",absence_id=aid)["candidates"][0]["remaining"],1)
+        self.race([
+            ("makeup.confirm",dict(absence_id=aid,session_id=slot,schedule=self.schedule(slot),
+                                   family_consent=True,staff_confirmed=True)),
+            ("enrollment.save",dict(student_id=returning,class_id=other,start_date=self.tomorrow)),
+        ])
+        with database(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM occupied WHERE session_id=?",(slot,)).fetchone()[0],1)
+        state = self.state()
+        self.assertEqual(len(state["makeups"])+len(state["enrollments"]),3)
+        self.assertEqual(state["attendance"][0]["status"],"absent")
+
+
+class MigrationTests(unittest.TestCase):
+    def legacy(self, *, orphan=False):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name)/"fictional.sqlite"
+        # Minimal version-zero fixture with pre-existing child identifiers.
+        with database(path,write=True) as db:
+            db.executescript("""
+                PRAGMA foreign_keys=OFF;
+                CREATE TABLE office_config(demo INTEGER NOT NULL);
+                INSERT INTO office_config VALUES(1);
+                CREATE TABLE students(id INTEGER PRIMARY KEY,name TEXT,grade TEXT,guardian_phone TEXT);
+                INSERT INTO students VALUES(21,'가상 복귀','초4','');
+                CREATE TABLE classes(id INTEGER PRIMARY KEY,name TEXT,subject TEXT,level TEXT);
+                INSERT INTO classes VALUES(22,'가상반','수학','초등');
+                CREATE TABLE enrollments(id INTEGER PRIMARY KEY,student_id INTEGER REFERENCES students,
+                    class_id INTEGER REFERENCES classes,monthly_fee INTEGER,start_date TEXT,end_date TEXT,
+                    UNIQUE(student_id,class_id));
+                INSERT INTO enrollments VALUES(41,21,22,91000,'2026-03-01','2026-03-31');
+                CREATE TABLE invoices(id INTEGER PRIMARY KEY,enrollment_id INTEGER REFERENCES enrollments,
+                    month TEXT,amount INTEGER,UNIQUE(enrollment_id,month));
+                CREATE TABLE payments(id INTEGER PRIMARY KEY,invoice_id INTEGER REFERENCES invoices,
+                    amount INTEGER,date TEXT);
+            """)
+            db.execute("INSERT INTO invoices VALUES(53,?,'2026-03',91000)",(999 if orphan else 41,))
+            db.execute("INSERT INTO payments VALUES(67,53,91000,'2026-03-05')")
+        return path
+
+    def test_upgrade_is_repeatable_and_preserves_keys(self):
+        path = self.legacy()
+        with self.assertRaisesRegex(ValueError,"DB 버전"):
+            create_app(path)
+        for _ in range(2):
+            init_db(path,demo=True)
+            with database(path) as db:
+                self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0],1)
+                self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+                self.assertEqual(tuple(db.execute("SELECT * FROM enrollments").fetchone()),
+                                 (41,21,22,91000,"2026-03-01","2026-03-31"))
+                self.assertEqual(tuple(db.execute("SELECT * FROM invoices").fetchone()),(53,41,"2026-03",91000))
+                self.assertEqual(tuple(db.execute("SELECT * FROM payments").fetchone()),(67,53,91000,"2026-03-05"))
+        with database(path,write=True) as db:
+            db.execute("INSERT INTO enrollments VALUES(42,21,22,92000,'2026-05-01',NULL)")
+            with self.assertRaisesRegex(sqlite3.IntegrityError,"overlapping_enrollment"):
+                db.execute("UPDATE enrollments SET end_date='2026-05-01' WHERE id=41")
+
+    def test_failed_upgrade_restores_old_schema_and_data(self):
+        path = self.legacy(orphan=True)
+        def dump():
+            with database(path) as db:
+                return tuple(db.iterdump())
+        before = dump()
+        with self.assertRaisesRegex(ValueError,"연결이 끊긴"):
+            init_db(path,demo=True)
+        self.assertEqual(dump(),before)
+        with database(path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],0)

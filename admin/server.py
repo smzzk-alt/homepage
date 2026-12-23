@@ -1,6 +1,6 @@
 """Run with python -m admin.server. DB files live outside the source tree."""
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from getpass import getpass
 import json
 import os
@@ -14,7 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import domain, notices, security
+from . import domain, notices, schema, security
 
 ROOT = Path(__file__).resolve().parent
 SITE = ROOT.parent / "docs"
@@ -44,9 +44,17 @@ def init_db(path, demo=False):
     target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     if target.exists() and not target.is_file():
         raise ValueError("데이터베이스 경로를 확인해 주세요.")
-    target.touch(mode=0o600, exist_ok=True)
+    if not target.exists():
+        target.touch(mode=0o600, exist_ok=False)
     target.chmod(0o600)
-    with database(target) as db:
+    # Only this short-lived initialization connection may rebuild the parent table.
+    # Keep all child rows and IDs, validate foreign keys before committing any DDL.
+    with closing(sqlite3.connect(target, timeout=12)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA temp_store=MEMORY")
+        legacy = schema.version(db) == 0 and db.execute("PRAGMA table_info(enrollments)").fetchone()
+        db.execute("PRAGMA foreign_keys=OFF" if legacy else "PRAGMA foreign_keys=ON")
+        db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS office_config(demo INTEGER NOT NULL)")
         current = db.execute("SELECT demo FROM office_config").fetchone()
         if current is None:
@@ -95,6 +103,8 @@ def run_action(db, user, body, key):
 def create_app(path, *, origin=None, preview_dir=None):
     path = Path(path).resolve(strict=True)
     with database(path) as db:
+        if schema.version(db) != schema.VERSION:
+            raise ValueError("업무실 DB 버전을 확인해 주세요. 이전 버전은 백업 후 init으로 변환해 주세요.")
         demo = bool(db.execute("SELECT demo FROM office_config").fetchone()[0])
     if origin:
         parsed = urlparse(origin)

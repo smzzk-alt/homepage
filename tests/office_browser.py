@@ -161,6 +161,139 @@ def check_student_workflow(page, name):
     expect(main.locator("tr").filter(has_text=name).filter(has_text="결석").filter(has_text="수정")).to_have_count(1)
 
 
+def check_reentry(page):
+    """Create a break and return from the actual staff menus without editing history."""
+    main = page.locator("#main")
+    dialog = page.get_by_role("dialog")
+    name, course = "가상 복귀학생", "가상 복귀반"
+
+    def nav(label):
+        page.locator("#navigation").get_by_role("button",name=label,exact=True).click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), label
+
+    def begin(label):
+        main.get_by_role("button",name=label+" 추가",exact=True).click()
+        expect(dialog).to_be_visible()
+
+    def field(key):
+        return dialog.locator(f'[name="{key}"]')
+
+    def options(key, text):
+        return field(key).locator("option").filter(has_text=text)
+
+    def choose(key, text):
+        option = options(key,text)
+        expect(option).to_have_count(1)
+        field(key).select_option(value=option.get_attribute("value"))
+
+    def save():
+        assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), dialog.inner_text()[:100]
+        with page.expect_response(lambda r: r.url.endswith("/api/action")) as result:
+            dialog.get_by_role("button",name="저장",exact=True).click()
+        assert result.value.ok, result.value.text()
+        expect(dialog).not_to_be_visible()
+
+    def bill(month, amount):
+        nav("수강료")
+        begin("월별 청구")
+        field("month").fill(month)
+        choose("enrollment_id",name)
+        expect(options("enrollment_id",name)).to_contain_text(month+"-01")
+        expect(field("amount")).to_have_value(amount)
+        save()
+
+    def attendance(month):
+        nav("출결·보강")
+        begin("출결")
+        choose("session_id",month+"-12 09:00 / "+course)
+        if month == "2026-04":
+            expect(options("enrollment_id",name)).to_have_count(0)
+            dialog.get_by_role("button",name="닫기").click()
+        else:
+            choose("enrollment_id",name)
+            expect(options("enrollment_id",name)).to_contain_text(month+"-01")
+            field("status").select_option("present")
+            save()
+
+    nav("학생·수강")
+    begin("학생")
+    field("name").fill(name)
+    field("grade").fill("초4")
+    save()
+    begin("수업")
+    field("name").fill(course)
+    field("subject").fill("수학")
+    field("level").fill("초등")
+    save()
+    begin("수강 등록")
+    choose("student_id",name)
+    choose("class_id",course)
+    field("monthly_fee").fill("91000")
+    field("start_date").fill("2026-03-01")
+    field("end_date").fill("2026-03-31")
+    save()
+    nav("수업·공간")
+    for month in ("03","04","05"):
+        begin("수업 회차")
+        choose("class_id",course)
+        choose("teacher_id","가상 교사")
+        choose("room_id","가상 1교실")
+        field("date").fill(f"2026-{month}-12")
+        field("start").fill("09:00")
+        field("end").fill("09:50")
+        field("capacity").fill("1")
+        save()
+    bill("2026-03","91000")
+    main.locator("tr").filter(has_text=name).get_by_role("button",name="수납 등록").click()
+    field("date").fill("2026-03-02")
+    save()
+    attendance("2026-03")
+    nav("학생·수강")
+    periods = main.locator("tbody tr").filter(has_text=name).filter(has_text=course)
+    periods.get_by_role("button",name="재등록",exact=True).click()
+    expect(field("student_id").locator("option:checked")).to_contain_text(name)
+    expect(field("class_id").locator("option:checked")).to_contain_text(course)
+    expect(field("start_date")).to_have_value("")
+    field("start_date").fill("2026-03-31")
+    dialog.get_by_role("button",name="저장").click()
+    expect(dialog.get_by_role("alert")).to_contain_text("겹칩니다")
+    field("start_date").fill("2026-05-01")
+    field("monthly_fee").fill("92000")
+    save()
+    expect(periods).to_have_count(2)
+    expect(periods.filter(has_text="2026-03-31")).to_contain_text("91,000원")
+    nav("수강료")
+    begin("월별 청구")
+    field("month").fill("2026-04")
+    expect(options("enrollment_id",name)).to_have_count(0)
+    field("month").fill("2026-03")
+    expect(options("enrollment_id",name)).to_have_js_property("disabled",True)
+    expect(options("enrollment_id",name)).to_contain_text("이미 청구됨")
+    dialog.get_by_role("button",name="닫기").click()
+    attendance("2026-04")
+    bill("2026-05","92000")
+    attendance("2026-05")
+    page.reload()
+    nav("업무 달력")
+    for month,count in [("03",1),("04",0),("05",1)]:
+        page.get_by_label("표시 월").fill("2026-"+month)
+        main.locator(f'button[aria-label^="2026-{month}-12 "]').click()
+        expect(main.locator("tr").filter(has_text=course)).to_contain_text(f"{count} / 1")
+    nav("수강료")
+    invoices = main.locator("section").filter(has=page.get_by_role("heading",name="월별 청구"))
+    bills = invoices.locator("tr").filter(has_text=name)
+    expect(bills).to_have_count(2)
+    expect(bills.filter(has_text="2026-03-01")).to_contain_text("완납")
+    expect(bills.filter(has_text="2026-05-01")).to_contain_text("92,000원")
+    expect(main.locator("tr").filter(has_text=name).filter(has_text="2026-03-02")).to_contain_text("91,000원")
+    nav("출결·보강")
+    present = main.locator("tr").filter(has_text=name).filter(has_text="출석")
+    expect(present).to_have_count(2)
+    for month in ("03","05"):
+        expect(present.filter(has_text=f"2026-{month}-12")).to_contain_text(f"2026-{month}-01")
+    print("3월 완납·출석 유지, 4월 좌석·청구 없음, 5월 재등록·청구·출석 및 달력 확인")
+
+
 def check_view(browser, base, password, output, device, width, height):
     context = browser.new_context(viewport={"width":width,"height":height},locale="ko-KR",
                                   is_mobile=(device=="mobile"), has_touch=(device=="mobile"))
@@ -244,6 +377,7 @@ def check_view(browser, base, password, output, device, width, height):
             expect(page.locator("#flash")).to_have_text("", timeout=7500)
             page.screenshot(path=output / f"admin-{device}.png")
         check_student_workflow(page, f"가상 화면검증 {device}")
+        check_reentry(page)
         page.get_by_role("button",name="로그아웃").click()
         expect(page.get_by_role("button",name="로그인")).to_be_visible()
         assert not errors, errors

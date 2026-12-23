@@ -52,7 +52,8 @@ function describe(key, row) {
     case "classes":
       return row.name + " · " + row.level;
     case "enrollments":
-      return ref("student_id") + " / " + ref("class_id");
+      return ref("student_id") + " / " + ref("class_id") +
+        " · " + row.start_date + " ~ " + (row.end_date || "종료일 미정");
     case "sessions":
       return row.date + " " + row.start + " / " + ref("class_id");
     case "payments":
@@ -274,13 +275,17 @@ function allowedFields(key, list) {
       (k) => k && (admin() || !["monthly_fee", "guardian_phone"].includes(k)),
     );
 }
+function coversPeriod(enrollment, when) {
+  // YYYY-MM means any day in that month. YYYY-MM-DD means that particular day.
+  return Boolean(when) && enrollment.start_date.slice(0, when.length) <= when &&
+    (!enrollment.end_date || enrollment.end_date.slice(0, when.length) >= when);
+}
 function enrolled(session, enrollment) {
   if (!session || !enrollment) return false;
   if (
     session.kind === "regular" &&
     session.class_id === enrollment.class_id &&
-    session.date >= enrollment.start_date &&
-    (!enrollment.end_date || session.date <= enrollment.end_date)
+    coversPeriod(enrollment, session.date)
   )
     return true;
   return rows("makeups").some(
@@ -407,6 +412,12 @@ function section(key) {
               return;
             }
             wrap.append(btn("수정", () => edit(key, r), "quiet"));
+            if (key === "enrollments" && r.end_date) {
+              wrap.append(btn("재등록", () => edit(key, null, {
+                student_id: r.student_id, class_id: r.class_id,
+                monthly_fee: r.monthly_fee, start_date: "",
+              }), "quiet"));
+            }
             if (key === "invoices" && r.balance > 0)
               wrap.append(
                 btn(
@@ -809,7 +820,7 @@ function edit(key, row, initial = {}) {
     priorBody = "",
     requestKey = "";
   const view = actionForm(
-    name + (row ? " 수정" : " 추가"),
+    key === "enrollments" && initial.student_id ? "같은 반 재등록" : name + (row ? " 수정" : " 추가"),
     "저장",
     async (fd) => {
       const payload = Object.fromEntries(fd);
@@ -852,12 +863,48 @@ function edit(key, row, initial = {}) {
       view.fields.append(slotList(values.availability));
     else view.fields.append(fieldInput(key, field, values[field]));
   }
-  if (key === "invoices" && !row) {
-    const enroll = form.elements.enrollment_id;
-    enroll.addEventListener("change", () => {
-      form.elements.amount.value =
-        lookup("enrollments", enroll.value)?.monthly_fee ?? "";
-    });
+  if (key === "enrollments" && !row) {
+    view.fields.append(el("p", "같은 반에 복귀할 때는 이전 수강을 그대로 두고 새 수강 기간을 입력하세요. 첫날과 마지막 날 모두 수강일입니다.", "muted"));
+  }
+  if (key === "invoices" || key === "progress") {
+    const billing = key === "invoices";
+    const period = billing ? form.elements.month : form.elements.date;
+    const select = form.elements.enrollment_id;
+    const hint = el("p", "", "muted");
+    hint.setAttribute("role", "status");
+    view.fields.append(hint);
+    const sync = () => {
+      const prior = select.value;
+      select.replaceChildren(new Option("선택하세요", ""));
+      const billed = new Set();
+      if (billing) {
+        for (const invoice of rows("invoices")) {
+          if (invoice.id === row?.id || invoice.month !== period.value) continue;
+          const owner = lookup("enrollments", invoice.enrollment_id);
+          if (owner) billed.add(owner.student_id + "/" + owner.class_id);
+        }
+      }
+      for (const e of rows("enrollments")) {
+        if (!coversPeriod(e, period.value)) continue;
+        const taken = billed.has(e.student_id + "/" + e.class_id);
+        const label = describe("enrollments", e) + (taken ? " · 이미 청구됨" : "");
+        const option = new Option(label, String(e.id));
+        option.disabled = taken;
+        select.add(option);
+        if (!taken && prior === option.value) select.value = prior;
+      }
+      if (billing && prior && !select.value) form.elements.amount.value = "";
+      hint.textContent = select.options.length === 1
+        ? "선택한 기간에 해당하는 수강이 없습니다."
+        : billing ? "같은 학생과 반은 한 달에 한 번 청구합니다. 월중 재등록 시 청구액을 확인하세요." : "";
+    };
+    period.addEventListener("change", sync);
+    if (billing && !row) {
+      select.addEventListener("change", () => {
+        form.elements.amount.value = lookup("enrollments", select.value)?.monthly_fee ?? "";
+      });
+    }
+    sync();
   }
   if (key === "notices") {
     const sync = () => {

@@ -9,8 +9,29 @@ CREATE TABLE IF NOT EXISTS classes (
 CREATE TABLE IF NOT EXISTS enrollments (
  id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES students, class_id INTEGER NOT NULL REFERENCES classes,
  monthly_fee INTEGER NOT NULL CHECK(monthly_fee>=0), start_date TEXT NOT NULL, end_date TEXT,
- CHECK(end_date IS NULL OR start_date<=end_date), UNIQUE(student_id,class_id)
+ CHECK(end_date IS NULL OR start_date<=end_date)
 );
+CREATE INDEX IF NOT EXISTS enrollment_period ON enrollments(student_id,class_id,start_date,end_date);
+-- Both end points are included. NULL is an open end, not a vacancy.
+CREATE TRIGGER IF NOT EXISTS enrollment_insert_period BEFORE INSERT ON enrollments
+WHEN EXISTS (
+ SELECT 1 FROM enrollments e WHERE e.student_id=NEW.student_id AND e.class_id=NEW.class_id
+ AND (NEW.end_date IS NULL OR e.start_date<=NEW.end_date)
+ AND (e.end_date IS NULL OR NEW.start_date<=e.end_date)
+)
+BEGIN
+ SELECT RAISE(ABORT,'overlapping_enrollment');
+END;
+CREATE TRIGGER IF NOT EXISTS enrollment_update_period
+BEFORE UPDATE OF student_id,class_id,start_date,end_date ON enrollments
+WHEN EXISTS (
+ SELECT 1 FROM enrollments e WHERE e.student_id=NEW.student_id AND e.class_id=NEW.class_id
+ AND e.id<>OLD.id AND (NEW.end_date IS NULL OR e.start_date<=NEW.end_date)
+ AND (e.end_date IS NULL OR NEW.start_date<=e.end_date)
+)
+BEGIN
+ SELECT RAISE(ABORT,'overlapping_enrollment');
+END;
 CREATE TABLE IF NOT EXISTS sessions (
  id INTEGER PRIMARY KEY, class_id INTEGER NOT NULL REFERENCES classes, teacher_id INTEGER NOT NULL REFERENCES teachers,
  room_id INTEGER NOT NULL REFERENCES rooms, date TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL CHECK(start<end),
@@ -27,6 +48,33 @@ CREATE TABLE IF NOT EXISTS invoices (
  id INTEGER PRIMARY KEY, enrollment_id INTEGER NOT NULL REFERENCES enrollments, month TEXT NOT NULL,
  amount INTEGER NOT NULL CHECK(amount>=0), UNIQUE(enrollment_id,month)
 );
+-- Billing is per student, class and calendar month, even for split periods.
+CREATE TRIGGER IF NOT EXISTS invoice_insert_month BEFORE INSERT ON invoices
+WHEN EXISTS (
+ SELECT 1 FROM enrollments target
+ JOIN enrollments period ON period.student_id=target.student_id AND period.class_id=target.class_id
+ JOIN invoices i ON i.enrollment_id=period.id AND i.month=NEW.month
+ WHERE target.id=NEW.enrollment_id
+)
+BEGIN
+ SELECT RAISE(ABORT,'duplicate_class_month');
+END;
+CREATE TRIGGER IF NOT EXISTS invoice_update_month BEFORE UPDATE OF enrollment_id,month ON invoices
+WHEN EXISTS (
+ SELECT 1 FROM enrollments target
+ JOIN enrollments period ON period.student_id=target.student_id AND period.class_id=target.class_id
+ JOIN invoices i ON i.enrollment_id=period.id AND i.month=NEW.month
+ WHERE target.id=NEW.enrollment_id AND i.id<>OLD.id
+)
+BEGIN
+ SELECT RAISE(ABORT,'duplicate_class_month');
+END;
+CREATE TRIGGER IF NOT EXISTS invoice_keep_owner BEFORE UPDATE OF student_id,class_id ON enrollments
+WHEN (NEW.student_id<>OLD.student_id OR NEW.class_id<>OLD.class_id)
+ AND EXISTS (SELECT 1 FROM invoices WHERE enrollment_id=OLD.id)
+BEGIN
+ SELECT RAISE(ABORT,'invoiced_enrollment');
+END;
 CREATE TABLE IF NOT EXISTS payments (
  id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL REFERENCES invoices, amount INTEGER NOT NULL CHECK(amount>0),
  date TEXT NOT NULL
