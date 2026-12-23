@@ -12,6 +12,7 @@ const files = path.resolve(__dirname, '..', 'docs');
 const types = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript',
   '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
 };
 const server = createServer(async (request, response) => {
   const uri = new URL(request.url, 'http://localhost');
@@ -82,8 +83,18 @@ const start = () => new Promise(resolve => server.listen(0, '127.0.0.1', resolve
     await page.goBack();
     assert.equal(await page.locator('#consult-context').isVisible(), false);
     await checkCards(['교과 수학']);
+    assert.equal(await page.locator('#program-math details').getAttribute('open'), '');
     await page.goForward();
     assert.match(await page.locator('#consult-context').textContent(), /초등 중학년 · 교과 수학/);
+    await page.locator('[data-course-filter="reading"]').click();
+    assert.equal(await page.locator('#consult-context').isVisible(), false);
+    assert.equal(new URL(page.url()).searchParams.has('consult'), false);
+    await checkCards(['독서 · 문해력']);
+    await page.locator('.menu-toggle').click();
+    assert.equal(await page.locator('#nav').isVisible(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#nav').isVisible(), false);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(failedAssets, []);
 
