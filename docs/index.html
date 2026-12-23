@@ -23,9 +23,11 @@
   <link rel="preload" href="assets/hana-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="motion.css">
+  <link rel="stylesheet" href="calendar/calendar.css">
   <script src="content.js" defer></script>
   <script src="app.js" defer></script>
   <script src="motion.js" defer></script>
+  <script src="calendar/calendar.js" defer></script>
   <script type="module" src="flight.js"></script>
   <noscript><link rel="stylesheet" href="no-script.css"></noscript>
 </head>
@@ -126,6 +128,7 @@
         <article class="enrollment-card"><div><h3>현재 반 편성·수업 시간 문의</h3><p>희망 학년과 과목을 알려주시면 상담에서 가능한 수업 시간을 안내해 드려요.</p></div><a href="#contact" class="text-link">모집 여부 문의 <span aria-hidden="true">↗</span></a></article>
       </div>
     </section>
+    <section id="academy-calendar" class="inline-calendar" data-notice-source="" aria-label="학원 일정" hidden></section>
     <section id="cases" class="section cases" aria-labelledby="cases-title">
       <div class="section-heading" data-motion-reveal>
         <div><p class="eyebrow">수업 방식</p><h2 id="cases-title">교실에서는 이렇게 배워요</h2></div>
