@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>학원 업무실 · 하나수학앤독서학원</title>
+    <link rel="stylesheet" href="/static/office.css" />
+    <script src="/static/catalog.js" defer></script>
+    <script src="/static/office.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">본문으로 이동</a>
+    <section id="login-view" hidden>
+      <div class="login-panel">
+        <img
+          src="/static/logo.svg"
+          class="login-logo"
+          alt="하나수학앤독서학원"
+        />
+        <h1>학원 업무실</h1>
+        <form id="login-form">
+          <label
+            >아이디<input name="username" autocomplete="username" required
+          /></label>
+          <label
+            >비밀번호<input
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+          /></label>
+          <button>로그인</button>
+          <p id="login-error" role="alert"></p>
+        </form>
+      </div>
+    </section>
+    <div id="workspace" hidden>
+      <aside>
+        <div class="brand">
+          <img src="/static/mark.svg" alt="" />
+          <div>
+            <strong>하나수학앤독서학원</strong><small>학원 업무실</small>
+          </div>
+        </div>
+        <nav id="navigation" aria-label="업무 메뉴"></nav>
+      </aside>
+      <div class="body">
+        <header>
+          <span id="identity"></span
+          ><span id="demo" class="badge" hidden>가상 데이터</span
+          ><button type="button" id="logout" class="quiet">로그아웃</button>
+        </header>
+        <main id="main" tabindex="-1"></main>
+      </div>
+    </div>
+    <div id="flash" role="status" aria-live="polite"></div>
+    <dialog id="editor" aria-labelledby="editor-title">
+      <div class="dialog-head">
+        <h2 id="editor-title"></h2>
+        <button type="button" class="quiet" id="dismiss">닫기</button>
+      </div>
+      <div id="editor-body"></div>
+    </dialog>
+  </body>
+</html>
